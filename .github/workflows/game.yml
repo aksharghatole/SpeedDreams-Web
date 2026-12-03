@@ -72,6 +72,7 @@ jobs:
       - name: Check independent deployment size and inventory
         run: |
           python3 scripts/inventory-game-sources.py "$RUNNER_TEMP/sd-smoke-evidence/source-inventory.json" "$RUNNER_TEMP/sd-port" "$RUNNER_TEMP/sd-build"
+          python3 scripts/collect-license-evidence.py "$RUNNER_TEMP/sd-smoke-evidence/source-inventory.json" "$RUNNER_TEMP/sd-smoke-evidence/license-review" "$RUNNER_TEMP/sd-port" "$RUNNER_TEMP/sd-build"
           touch "$RUNNER_TEMP/sd-smoke-site/.nojekyll"
           du -sb "$RUNNER_TEMP/sd-smoke-site" | tee "$RUNNER_TEMP/sd-smoke-evidence/site-size.txt"
           test "$(du -sb "$RUNNER_TEMP/sd-smoke-site" | cut -f1)" -lt 1000000000
