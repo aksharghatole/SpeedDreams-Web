@@ -1,0 +1,100 @@
+name: Speed Dreams standalone build and release preparation
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: speed-dreams-candidate-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '4.0.7'
+      - name: Pin CMake for legacy graphics dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sd-cmake"
+          "$RUNNER_TEMP/sd-cmake/bin/pip" install --disable-pip-version-check 'cmake==3.31.6'
+          "$RUNNER_TEMP/sd-cmake/bin/cmake" --version
+          echo "$RUNNER_TEMP/sd-cmake/bin" >> "$GITHUB_PATH"
+      - name: Fetch pinned port
+        run: |
+          git init "$RUNNER_TEMP/sd-port"
+          git -C "$RUNNER_TEMP/sd-port" remote add origin https://github.com/wasmga-me/speed-dreams-wasm.git
+          git -C "$RUNNER_TEMP/sd-port" fetch --depth=1 origin 87fd141f92450405d795b15d91c276a6faf0882d
+          git -C "$RUNNER_TEMP/sd-port" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/sd-port" rev-parse HEAD)" = 87fd141f92450405d795b15d91c276a6faf0882d
+      - name: Patch legacy GL4ES CMake policy for current CMake
+        run: |
+          python3 - "$RUNNER_TEMP/sd-port/wasmgame/build.sh" <<'PY'
+          from pathlib import Path
+          import sys
+
+          path = Path(sys.argv[1])
+          text = path.read_text()
+          old = 'emcmake cmake -S "$src/gl4es" -B "$src/gl4es/build" -DCMAKE_BUILD_TYPE=Release'
+          new = 'emcmake cmake -S "$src/gl4es" -B "$src/gl4es/build" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_BUILD_TYPE=Release'
+          if text.count(old) != 1:
+              raise SystemExit(f"expected one GL4ES configure command, found {text.count(old)}")
+          path.write_text(text.replace(old, new))
+          PY
+          grep -F 'CMAKE_POLICY_VERSION_MINIMUM=3.5' "$RUNNER_TEMP/sd-port/wasmgame/build.sh"
+      - name: Compile upstream port and package candidate data
+        env:
+          JOBS: '2'
+        run: |
+          set -o pipefail
+          cmake --version | tee "$RUNNER_TEMP/sd-build.log"
+          cmake --version | grep -q 'cmake version 3.31.6'
+          sh "$RUNNER_TEMP/sd-port/wasmgame/build.sh" "$RUNNER_TEMP/sd-build" 2>&1 | tee -a "$RUNNER_TEMP/sd-build.log"
+      - name: Validate output structure without publishing game assets
+        run: |
+          python3 scripts/check-speed-dreams-bundle.py "$RUNNER_TEMP/sd-port/wasmgame" "$RUNNER_TEMP/sd-build/r2/speeddreams" > "$RUNNER_TEMP/sd-build-report.json"
+          cat "$RUNNER_TEMP/sd-build-report.json"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare private browser harness
+        run: |
+          npm install --no-save --no-package-lock playwright@1.65.1 pngjs@7.0.0 fflate@0.8.2
+          npx playwright install --with-deps chromium
+          python3 scripts/stage-speed-dreams-smoke.py "$RUNNER_TEMP/sd-port/wasmgame" "$RUNNER_TEMP/sd-build/r2/speeddreams" "$RUNNER_TEMP/sd-build-report.json" "$RUNNER_TEMP/sd-smoke-site" preview/speed-dreams node_modules/fflate/esm/browser.js
+      - name: Check independent deployment size and inventory
+        run: |
+          python3 scripts/inventory-game-sources.py "$RUNNER_TEMP/sd-smoke-evidence/source-inventory.json" "$RUNNER_TEMP/sd-port" "$RUNNER_TEMP/sd-build"
+          touch "$RUNNER_TEMP/sd-smoke-site/.nojekyll"
+          du -sb "$RUNNER_TEMP/sd-smoke-site" | tee "$RUNNER_TEMP/sd-smoke-evidence/site-size.txt"
+          test "$(du -sb "$RUNNER_TEMP/sd-smoke-site" | cut -f1)" -lt 1000000000
+      - name: Test local game initialization without publication
+        env:
+          SD_EVIDENCE: ${{ runner.temp }}/sd-smoke-evidence
+        run: |
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory "$RUNNER_TEMP/sd-smoke-site" > "$RUNNER_TEMP/sd-http.log" 2>&1 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8765/ >/dev/null
+          node tests/speed-dreams-browser.cjs
+          node tests/speed-dreams-race.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: speed-dreams-build-diagnostics-only
+          path: |
+            ${{ runner.temp }}/sd-build.log
+            ${{ runner.temp }}/sd-build-report.json
+            ${{ runner.temp }}/sd-http.log
+            ${{ runner.temp }}/sd-smoke-evidence/
+          if-no-files-found: warn
