@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: mymindstorm/setup-emsdk@v14
@@ -61,7 +61,7 @@ jobs:
         run: |
           python3 scripts/check-speed-dreams-bundle.py "$RUNNER_TEMP/sd-port/wasmgame" "$RUNNER_TEMP/sd-build/r2/speeddreams" > "$RUNNER_TEMP/sd-build-report.json"
           cat "$RUNNER_TEMP/sd-build-report.json"
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version: '22'
       - name: Prepare private browser harness
@@ -89,7 +89,7 @@ jobs:
           curl -fsS http://127.0.0.1:8765/ >/dev/null
           node tests/speed-dreams-browser.cjs
           node tests/speed-dreams-race.cjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: speed-dreams-build-diagnostics-only
