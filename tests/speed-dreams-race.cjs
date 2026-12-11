@@ -53,6 +53,19 @@ const {PNG}=require('pngjs');
   await page.keyboard.down('ArrowUp');
   try{await page.waitForTimeout(8000);await page.keyboard.down('ArrowLeft');try{await page.waitForTimeout(800);}finally{await page.keyboard.up('ArrowLeft');}}
   finally{await page.keyboard.up('ArrowUp');}
+  // Exercise actual browser pointer capture and key release on the new controls.
+  await page.evaluate(()=>{
+   window.touchKeys=[];
+   for(const type of ['keydown','keyup'])document.querySelector('#canvas').addEventListener(type,e=>window.touchKeys.push([type,e.key]));
+  });
+  const accel=page.getByRole('button',{name:'Accelerate',exact:true});
+  await accel.scrollIntoViewIfNeeded();
+  const bounds=await accel.boundingBox();
+  assert.ok(bounds,'Acceleration control missing');
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+  await page.mouse.down();
+  try{await page.waitForTimeout(1000);}finally{await page.mouse.up();}
+  assert.deepEqual(await page.evaluate(()=>window.touchKeys),[['keydown','ArrowUp'],['keyup','ArrowUp']]);
   const after=await capture('after-input');
   assert.ok(after.colors>25,'Blank frame after keyboard input');
   assert.equal(before.img.width,after.img.width);assert.equal(before.img.height,after.img.height);
