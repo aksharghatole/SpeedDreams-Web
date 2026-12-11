@@ -114,9 +114,32 @@ start.addEventListener('click',async()=>{
      // Private CI only: the upstream documented direct race option uses the existing Brno seed.
      if(new URLSearchParams(location.search).get('mode')==='race')args.push('--startrace','quickrace');
      window.Module.callMain(args);
-     if(state.phase!=='failed')phase('main returned');
+     if(state.phase!=='failed'){phase('main returned');document.querySelector('#touch').hidden=false;}
     }catch(e){fail(e);}
    }};
   const script=document.createElement('script');script.src='./speeddreams.js';script.onerror=()=>fail('Runtime JS not loaded');document.head.append(script);
  }catch(e){fail(e);}
 });
+
+const held=new Map();
+const codes={ArrowLeft:37,ArrowUp:38,ArrowRight:39,ArrowDown:40,Enter:13};
+function sendKey(key,down){
+ const event=new KeyboardEvent(down?'keydown':'keyup',{key,code:key,bubbles:true,cancelable:true,keyCode:codes[key],which:codes[key]});
+ canvas.dispatchEvent(event);
+}
+function release(id){
+ const key=held.get(id);if(!key)return;
+ held.delete(id);if(![...held.values()].includes(key))sendKey(key,false);
+}
+for(const button of document.querySelectorAll('#touch button')){
+ button.addEventListener('pointerdown',e=>{
+  e.preventDefault();canvas.focus();button.setPointerCapture(e.pointerId);
+  const key=button.dataset.key;
+  if(![...held.values()].includes(key))sendKey(key,true);
+  held.set(e.pointerId,key);
+ });
+ for(const type of ['pointerup','pointercancel','lostpointercapture'])button.addEventListener(type,e=>release(e.pointerId));
+}
+function releaseAll(){for(const id of [...held.keys()])release(id);}
+window.addEventListener('blur',releaseAll);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseAll();});
