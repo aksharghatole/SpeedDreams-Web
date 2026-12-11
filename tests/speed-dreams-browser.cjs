@@ -33,7 +33,24 @@ const {PNG}=require('pngjs');
   assert.ok(colorCount>25,'No nonblank rendered game canvas');
   assert.deepEqual(errors,[],'Uncaught JS errors');
   assert.deepEqual(external,[],'Unexpected external network requests');
-  console.log('Private startup smoke test passed; no race or save verified.');
+  // Exercise the real WASM user filesystem across a full page reload.
+  await page.evaluate(async()=>{
+   const fs=window.Module.FS;
+   fs.writeFile('/user/openarcade-persistence-probe.txt','save-roundtrip-v1');
+   await window.sdSaveUser();
+  });
+  await page.reload();
+  await page.getByRole('button',{name:'Start test'}).click();
+  await page.waitForFunction(()=>['main returned','failed'].includes(window.sdSmoke?.phase),{},{timeout:180000});
+  assert.equal(await page.evaluate(()=>window.sdSmoke.phase),'main returned');
+  assert.equal(await page.evaluate(()=>window.Module.FS.readFile('/user/openarcade-persistence-probe.txt',{encoding:'utf8'})),'save-roundtrip-v1');
+  await page.evaluate(async()=>{
+   window.Module.FS.unlink('/user/openarcade-persistence-probe.txt');
+   await window.sdSaveUser();
+  });
+  assert.deepEqual(errors,[],'Unhandled errors during reload');
+  assert.deepEqual(external,[],'Unexpected external requests during reload');
+  console.log('Private startup and user-file reload roundtrip passed; native race progress not verified.');
  }finally{
   state=await page.evaluate(()=>window.sdSmoke).catch(()=>state);
   console.log('Smoke state:',JSON.stringify(state));console.log('Page errors:',JSON.stringify(errors));
