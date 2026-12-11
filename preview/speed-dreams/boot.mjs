@@ -88,7 +88,26 @@ start.addEventListener('click',async()=>{
     try{
      await preload(window.Module,report);
      await restoreUser(window.Module.FS);
-     window.sdSaveUser=()=>snapshotIO('readwrite',collectUser(window.Module.FS));
+     // Serialize saves so a slower earlier write cannot replace a newer snapshot.
+     let pending=Promise.resolve();
+     window.sdSaveUser=()=>{
+      const files=collectUser(window.Module.FS);
+      const next=pending.catch(()=>{}).then(()=>snapshotIO('readwrite',files));
+      pending=next;return next;
+     };
+     const save=document.createElement('button');
+     save.type='button';save.textContent='Save progress';
+     const feedback=document.createElement('span');
+     feedback.setAttribute('role','status');feedback.style.marginInlineStart='0.75rem';
+     start.after(save,feedback);
+     const persist=async()=>{
+      try{await window.sdSaveUser();feedback.textContent='User files saved';}
+      catch(e){feedback.textContent='Save failed: '+String(e);console.warn(e);}
+     };
+     save.addEventListener('click',async()=>{save.disabled=true;try{await persist();}finally{save.disabled=false;canvas.focus();}});
+     // Best-effort background saves; explicit save is the reliable completion signal.
+     setInterval(()=>{if(state.phase==='main returned')void persist();},60000);
+     document.addEventListener('visibilitychange',()=>{if(document.hidden&&state.phase==='main returned')void persist();});
      window.Module.wgDataReady=()=>state.packs.length===Object.keys(report.packs).length?1:0;
      phase('starting native main');canvas.focus();
      const args=['--datadir','/data','--libdir','/lib','--localdir','/user','--bindir','/bin'];
