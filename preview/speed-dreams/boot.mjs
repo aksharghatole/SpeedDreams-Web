@@ -5,6 +5,52 @@ function phase(value){state.phase=value;status.textContent=value;}
 function log(value){const s=String(value);state.logs.push(s);if(state.logs.length>300)state.logs.shift();console.log('[sd]',s);}
 function fail(error){state.errors.push(String(error));phase('failed');console.error(error);}
 async function get(url){const u=new URL(url,location.href);if(u.origin!==location.origin)throw Error('Nonlocal asset');const r=await fetch(u);if(!r.ok)throw Error('HTTP '+r.status+' '+u.pathname);return r;}
+// Private persistence candidate: store only the user tree, never game assets.
+const saveKey='speed-dreams-user-v1';
+function database(){
+ return new Promise((resolve,reject)=>{
+  const request=indexedDB.open(saveKey,1);
+  request.onupgradeneeded=()=>request.result.createObjectStore('snapshots');
+  request.onsuccess=()=>resolve(request.result);
+  request.onerror=()=>reject(request.error);
+ });
+}
+async function snapshotIO(mode,value){
+ const db=await database();
+ try{return await new Promise((resolve,reject)=>{
+  const tx=db.transaction('snapshots',mode),store=tx.objectStore('snapshots');
+  const req=mode==='readonly'?store.get('user'):store.put(value,'user');
+  tx.oncomplete=()=>resolve(req.result);
+  tx.onabort=tx.onerror=()=>reject(tx.error||req.error);
+ });}finally{db.close();}
+}
+function collectUser(fs){
+ const files=[];let size=0;
+ function walk(dir){
+  for(const name of fs.readdir(dir)){
+   if(name==='.'||name==='..')continue;
+   const path=dir+'/'+name,stat=fs.lstat(path);
+   if(fs.isDir(stat.mode))walk(path);
+   else if(fs.isFile(stat.mode)){
+    size+=stat.size;
+    if(size>32*1024*1024||files.length>=10000)throw Error('User snapshot exceeds limits');
+    files.push([path,fs.readFile(path)]);
+   }
+  }
+ }
+ walk('/user');return files;
+}
+async function restoreUser(fs){
+ const files=await snapshotIO('readonly');
+ if(!files)return;
+ if(!Array.isArray(files)||files.length>10000)throw Error('Invalid user snapshot');
+ let size=0;
+ for(const [path,bytes] of files){
+  if(typeof path!=='string'||!path.startsWith('/user/')||path.split('/').slice(2).some(p=>!p||p==='.'||p==='..'||p.includes('\\'))||!(bytes instanceof Uint8Array))throw Error('Invalid saved file');
+  size+=bytes.byteLength;if(size>32*1024*1024)throw Error('User snapshot exceeds limits');
+ }
+ for(const [path,bytes] of files){fs.mkdirTree(path.slice(0,path.lastIndexOf('/')));fs.writeFile(path,bytes);}
+}
 async function preload(module,report){
  const fs=module.FS;
  fs.mkdirTree('/data');fs.mkdirTree('/lib');fs.mkdirTree('/user');fs.mkdirTree('/bin');
@@ -41,6 +87,8 @@ start.addEventListener('click',async()=>{
    onRuntimeInitialized:async()=>{
     try{
      await preload(window.Module,report);
+     await restoreUser(window.Module.FS);
+     window.sdSaveUser=()=>snapshotIO('readwrite',collectUser(window.Module.FS));
      window.Module.wgDataReady=()=>state.packs.length===Object.keys(report.packs).length?1:0;
      phase('starting native main');canvas.focus();
      const args=['--datadir','/data','--libdir','/lib','--localdir','/user','--bindir','/bin'];
